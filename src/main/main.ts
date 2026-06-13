@@ -12,6 +12,7 @@ import { isTrackedUsageEvent, summarizeUsage, UsageStore, type UsageEvent, type 
 import { createProxyServer } from "./proxy/proxy-server";
 import { initLogger, logError } from "./core/log";
 import { runDiagnostics, runDiagnosticsStream } from "./core/diagnostics";
+import { runCollectors, getCollectorStatus } from "./collectors/index";
 
 interface ProxyState {
   running: boolean;
@@ -266,6 +267,24 @@ function registerIpc(): void {
     });
     win?.webContents.send("diagnostics:complete", result);
     return result;
+  });
+  ipcMain.handle("collect:run", async () => {
+    try {
+      const status = await runCollectors(usageStore);
+      broadcastSnapshot();
+      updateTrayMenu();
+      return { status, snapshot: await createSnapshot() };
+    } catch (error) {
+      logError("Collect run failed", error);
+      throw error;
+    }
+  });
+  ipcMain.handle("collect:status", async () => {
+    try {
+      return await getCollectorStatus();
+    } catch {
+      return { reasonix: { available: false, count: 0 }, opencode: { available: false, count: 0 }, hermes: { available: false, count: 0 } };
+    }
   });
   ipcMain.handle("proxy:start", async () => {
     try {

@@ -126,7 +126,11 @@ const el = {
   diagnosticsButton: document.querySelector("#diagnostics-button"),
   diagnosticsPanel: document.querySelector("#diagnostics-panel"),
   diagnosticsSteps: document.querySelector("#diagnostics-steps"),
-  diagnosticsSummary: document.querySelector("#diagnostics-summary")
+  diagnosticsSummary: document.querySelector("#diagnostics-summary"),
+  collectRun: document.querySelector("#collect-run"),
+  collectorReasonix: document.querySelector("#collector-reasonix"),
+  collectorOpenCode: document.querySelector("#collector-opencode"),
+  collectorHermes: document.querySelector("#collector-hermes")
 };
 
 window.deepseekMonitor.onSnapshotUpdated((nextSnapshot) => {
@@ -212,6 +216,29 @@ el.baseUrlProvider.addEventListener("change", () => {
   if (showCustom) el.baseUrlCustom.focus();
 });
 
+el.collectRun.addEventListener("click", async () => {
+  el.collectRun.disabled = true;
+  el.collectRun.textContent = "导入中…";
+  try {
+    const result = await window.deepseekMonitor.runCollectors();
+    // result can be { status, snapshot } (new) or status (old format fallback)
+    if (result.snapshot) {
+      snapshot = result.snapshot;
+      render();
+      renderCollectorStatus(result.status);
+    } else {
+      // old format: result is status, fetch snapshot separately
+      renderCollectorStatus(result);
+      snapshot = await window.deepseekMonitor.getSnapshot();
+      render();
+    }
+  } catch (error) {
+    console.error("Collect run failed:", error);
+  }
+  el.collectRun.disabled = false;
+  el.collectRun.textContent = "导入";
+});
+
 el.settingsSave.addEventListener("click", async () => {
   const baseUrl = el.baseUrlProvider.value === "__custom__"
     ? el.baseUrlCustom.value.trim()
@@ -278,6 +305,16 @@ function render() {
   renderExpensiveRequests();
   renderSettings();
 }
+
+// Load collector status on boot
+void (async function loadCollectorStatus() {
+  try {
+    const status = await window.deepseekMonitor.getCollectorStatus();
+    renderCollectorStatus(status);
+  } catch {
+    // collector status not critical
+  }
+})();
 
 function renderTheme() {
   document.documentElement.dataset.theme = isDashboardDark() ? "dark" : "light";
@@ -418,6 +455,21 @@ function appendDiagnosticsStep(step) {
   el.diagnosticsSteps.appendChild(div);
 }
 
+function renderCollectorStatus(status) {
+  const set = (el, info) => {
+    if (info.available) {
+      el.textContent = `${info.count} 条记录`;
+      el.className = "collector-state available";
+    } else {
+      el.textContent = "未找到";
+      el.className = "collector-state missing";
+    }
+  };
+  set(el.collectorReasonix, status.reasonix);
+  set(el.collectorOpenCode, status.opencode);
+  set(el.collectorHermes, status.hermes);
+}
+
 function renderSettings() {
   const url = snapshot.settings.deepseekBaseUrl;
   const option = el.baseUrlProvider?.options ? Array.from(el.baseUrlProvider.options).find((o) => o.value === url) : null;
@@ -501,7 +553,10 @@ function integer(value) {
 }
 
 function time(timestamp) {
-  return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const d = new Date(timestamp);
+  const date = d.toLocaleDateString([], { month: "2-digit", day: "2-digit" });
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return `${date} ${t}`;
 }
 
 function showToast(message, isError = false) {

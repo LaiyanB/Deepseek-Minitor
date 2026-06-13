@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("deepseekMonitor", {
   saveSettings: (settings: AppSettings) => ipcRenderer.invoke("settings:save", settings),
   savePricing: (pricing: PricingConfig) => ipcRenderer.invoke("pricing:save", pricing),
   clearHistory: () => ipcRenderer.invoke("usage:clear-history"),
+  runCollectors: () => ipcRenderer.invoke("collect:run"),
+  getCollectorStatus: () => ipcRenderer.invoke("collect:status"),
   onSnapshotUpdated: (callback: (snapshot: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: unknown) => callback(snapshot);
     ipcRenderer.on("snapshot:updated", listener);

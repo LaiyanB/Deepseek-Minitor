@@ -643,3 +643,18 @@ textarea {
     flex-direction: column;
   }
 }
+
+/* ── Collector status ── */
+.collector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.collector-name { font-weight: 500; color: var(--ink); }
+.collector-state { color: var(--muted); font-size: 12px; }
+.collector-state.available { color: var(--green); }
+.collector-state.missing { color: var(--red); }
+.collector-row + .collector-row { border-top: 1px solid var(--line-subtle); }
+#collector-status { margin-top: 12px; }
