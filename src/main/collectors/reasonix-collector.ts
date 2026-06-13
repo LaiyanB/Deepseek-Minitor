@@ -2,6 +2,7 @@ import { readFile, readdir, access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageEvent } from "../core/usage-store";
+import { calculateUsageCost, createDefaultPricing, type UsageSnapshot } from "../core/pricing";
 
 const OLD_USAGE_PATH = join(homedir(), ".reasonix", "usage.jsonl");
 const TELEMETRY_BASE = join(process.env["APPDATA"] ?? join(homedir(), "AppData", "Roaming"), "reasonix", "projects");
@@ -27,6 +28,7 @@ async function walkTelemetryFiles(dir: string): Promise<string[]> {
 export async function collectReasonix(): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
   const seenSessions = new Set<string>();
+  const pricing = createDefaultPricing();
 
   // 1) Old usage.jsonl (pre-v1.6.0, per-call granularity)
   try {
@@ -35,7 +37,7 @@ export async function collectReasonix(): Promise<UsageEvent[]> {
     for (const line of raw.trim().split(/\r?\n/).filter(Boolean)) {
       try {
         const r = JSON.parse(line) as Record<string, unknown>;
-        events.push(makeEvent(String(r.id ?? `reasonix-${r.ts}`), r));
+        events.push(makeEvent(String(r.id ?? `reasonix-${r.ts}`), r, pricing));
         seenSessions.add(String(r.session ?? ""));
       } catch {
         // skip malformed
@@ -71,8 +73,14 @@ export async function collectReasonix(): Promise<UsageEvent[]> {
         const cacheHit = j.usage.cacheHitTokens ?? 0;
         const cacheMiss = j.usage.cacheMissTokens ?? Math.max(prompt - cacheHit, 0);
 
-        // Estimate cost from token counts
-        const costUsd = calcCost(model, prompt, completion, cacheHit);
+        const usage: UsageSnapshot = {
+          promptTokens: prompt,
+          completionTokens: completion,
+          totalTokens: prompt + completion,
+          promptCacheHitTokens: cacheHit,
+          promptCacheMissTokens: cacheMiss
+        };
+        const cost = calculateUsageCost(model, usage, pricing);
 
         events.push({
           id: `reasonix-session-${sessionId}`,
@@ -81,14 +89,8 @@ export async function collectReasonix(): Promise<UsageEvent[]> {
           apiKeyFingerprint: "reasonix",
           statusCode: 200,
           durationMs: 0,
-          usage: {
-            promptTokens: prompt,
-            completionTokens: completion,
-            totalTokens: prompt + completion,
-            promptCacheHitTokens: cacheHit,
-            promptCacheMissTokens: cacheMiss
-          },
-          cost: { model, currency: "CNY", costCny: costUsd * 7.14, costUsd }
+          usage,
+          cost: cost ?? { model, currency: "CNY" as const, costCny: 0, costUsd: 0 }
         });
       } catch {
         // skip unparseable telemetry
@@ -101,9 +103,17 @@ export async function collectReasonix(): Promise<UsageEvent[]> {
   return events;
 }
 
-function makeEvent(id: string, r: Record<string, unknown>): UsageEvent {
+function makeEvent(id: string, r: Record<string, unknown>, pricing: ReturnType<typeof createDefaultPricing>): UsageEvent {
   const prompt = toNum(r.promptTokens);
   const completion = toNum(r.completionTokens);
+  const usage: UsageSnapshot = {
+    promptTokens: prompt,
+    completionTokens: completion,
+    totalTokens: prompt + completion,
+    promptCacheHitTokens: toNum(r.cacheHitTokens),
+    promptCacheMissTokens: toNum(r.cacheMissTokens)
+  };
+  const cost = calculateUsageCost(String(r.model ?? "deepseek-v4-flash"), usage, pricing);
   return {
     id,
     timestamp: typeof r.ts === "number" ? new Date(r.ts).toISOString() : String(r.ts ?? new Date().toISOString()),
@@ -111,19 +121,8 @@ function makeEvent(id: string, r: Record<string, unknown>): UsageEvent {
     apiKeyFingerprint: "reasonix",
     statusCode: 200,
     durationMs: typeof r.durationMs === "number" ? r.durationMs : 0,
-    usage: {
-      promptTokens: prompt,
-      completionTokens: completion,
-      totalTokens: prompt + completion,
-      promptCacheHitTokens: toNum(r.cacheHitTokens),
-      promptCacheMissTokens: toNum(r.cacheMissTokens)
-    },
-    cost: {
-      model: String(r.model ?? "unknown"),
-      currency: "CNY",
-      costCny: toNum(r.costUsd) * 7.14,
-      costUsd: toNum(r.costUsd)
-    }
+    usage,
+    cost: cost ?? { model: String(r.model ?? "unknown"), currency: "CNY" as const, costCny: 0, costUsd: 0 }
   };
 }
 
@@ -134,19 +133,6 @@ function extractTimestamp(sessionId: string): string {
     return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.000Z`;
   }
   return new Date().toISOString();
-}
-
-function calcCost(model: string, prompt: number, completion: number, cache: number): number {
-  const m = model.toLowerCase();
-  const cappedCache = Math.min(cache, prompt);
-  if (m.includes("mimo")) {
-    if (m.includes("pro")) {
-      return (prompt - cappedCache) / 1e6 * 0.435 + cappedCache / 1e6 * 0.0036 + completion / 1e6 * 0.87;
-    }
-    return (prompt - cappedCache) / 1e6 * 0.14 + cappedCache / 1e6 * 0.0028 + completion / 1e6 * 0.28;
-  }
-  // deepseek-v4-flash pricing (default)
-  return (prompt - cappedCache) / 1e6 * 0.435 + cappedCache / 1e6 * 0.003625 + completion / 1e6 * 0.87;
 }
 
 function toNum(v: unknown): number {

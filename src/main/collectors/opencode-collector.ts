@@ -66,7 +66,7 @@ function querySessions(db: Database): Row[] {
 function normalizeRow(row: Row): UsageEvent {
   const prompt = row.tokens_input;
   const completion = row.tokens_output + row.tokens_reasoning;
-  const cache = row.tokens_cache_read;
+  const cache = Math.min(row.tokens_cache_read, prompt);
 
   // Parse model JSON if needed
   let modelName = row.model;

@@ -417,6 +417,7 @@ th {
   min-height: 28px;
   color: var(--muted);
   font-size: 13px;
+  cursor: default;
 }
 
 .bar-track {

@@ -395,33 +395,41 @@ function renderEvents() {
 
 function renderModelBars() {
   const cur = snapshot.settings.currency ?? "CNY";
-  const totals = new Map();
-  for (const event of snapshot.events) {
-    const key = event.model;
-    const prev = totals.get(key) ?? { cny: 0, usd: 0 };
-    totals.set(key, { cny: prev.cny + (event.cost?.costCny ?? 0), usd: prev.usd + (event.cost?.costUsd ?? 0) });
+  const breakdown = snapshot.monitor?.modelBreakdown ?? [];
+
+  if (!breakdown.length) {
+    el.modelBars.innerHTML = `<div class="empty-state">${t("noSpend")}</div>`;
+    return;
   }
 
-  const rows = [...totals.entries()]
-    .sort((a, b) => b[1].cny - a[1].cny)
-    .slice(0, 5);
-  const maxVal = Math.max(...rows.map(([, v]) => v.cny / CNY_USD_RATE), 0.000001);
+  const maxCost = Math.max(...breakdown.map((m) => m.costCny), 0.000001);
 
-  el.modelBars.innerHTML = rows.length
-    ? rows
-        .map(([model, v]) => {
-          const displayVal = v.cny / CNY_USD_RATE;
-          const width = Math.max((displayVal / maxVal) * 100, 2);
-          return `
-            <div class="bar-row">
-              <span>${escapeHtml(model)}</span>
-              <div class="bar-track"><div class="bar-fill" style="width: ${width}%"></div></div>
-              <strong>${formatCost(v.cny, v.usd, cur)}</strong>
-            </div>
-          `;
-        })
-        .join("")
-    : `<div class="empty-state">${t("noSpend")}</div>`;
+  el.modelBars.innerHTML = breakdown
+    .map((m) => {
+      const width = Math.max((m.costCny / maxCost) * 100, 2);
+      const hitPct = (m.cacheHitRate * 100).toFixed(1);
+      const cacheInfo = m.cacheHitTokens + m.cacheMissTokens > 0
+        ? `${integer(m.cacheHitTokens)} 命中 / ${integer(m.cacheMissTokens)} 未中`
+        : "无缓存数据";
+      const tooltip = [
+        `📊 ${m.model}`,
+        `请求: ${integer(m.requests)} 次`,
+        `总 Tokens: ${integer(m.totalTokens)}`,
+        `缓存命中率: ${hitPct}%`,
+        cacheInfo,
+        `输出: ${integer(m.outputTokens)} tokens`,
+        `费用: ${formatCost(m.costCny, m.costUsd, cur)}`
+      ].join("\\n");
+
+      return `
+        <div class="bar-row" title="${escapeHtml(tooltip)}">
+          <span>${escapeHtml(m.model)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width: ${width}%"></div></div>
+          <strong>${formatCost(m.costCny, m.costUsd, cur)}</strong>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function renderExpensiveRequests() {

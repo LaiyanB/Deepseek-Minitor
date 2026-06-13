@@ -104,10 +104,10 @@ function createWindow(): void {
   });
 
   void mainWindow.loadFile(join(__dirname, "..", "renderer", "index.html"));
-  mainWindow.on("close", (event) => {
+  mainWindow.on("close", () => {
     if (!isQuitting) {
-      event.preventDefault();
-      mainWindow?.hide();
+      isQuitting = true;
+      app.quit();
     }
   });
 }
