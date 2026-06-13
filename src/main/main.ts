@@ -112,8 +112,6 @@ function createMonitorWindow(): void {
     height: 620,
     minWidth: 430,
     minHeight: 420,
-    maxWidth: 760,
-    maxHeight: 820,
     title: "DeepSeek Monitor",
     frame: false,
     transparent: true,
@@ -328,7 +326,7 @@ async function startProxy(tryPort = settings.proxyPort): Promise<ProxyState> {
   }
 
   proxyServer = createProxyServer({
-    deepseekBaseUrl: settings.deepseekBaseUrl,
+    providers: settings.providers,
     store: notifyingStore,
     pricing,
     language: settings.language
@@ -347,11 +345,11 @@ async function startProxy(tryPort = settings.proxyPort): Promise<ProxyState> {
     proxyServer = null;
 
     proxyServer = createProxyServer({
-      deepseekBaseUrl: settings.deepseekBaseUrl,
+      providers: settings.providers,
       store: notifyingStore,
       pricing,
       language: settings.language
-    });
+      });
 
     await new Promise<void>((resolve, reject) => {
       proxyServer?.once("error", (err) => {
@@ -362,6 +360,11 @@ async function startProxy(tryPort = settings.proxyPort): Promise<ProxyState> {
     });
 
     proxyError = `端口 ${tryPort} 被占用，已自动切换到随机端口`;
+    // Sync settings with actual port so saved settings reflect reality
+    const actualAddr = proxyServer?.address();
+    if (typeof actualAddr === "object" && actualAddr) {
+      settings.proxyPort = actualAddr.port;
+    }
   }
 
   updateTrayMenu();

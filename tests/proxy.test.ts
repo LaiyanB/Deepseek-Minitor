@@ -51,7 +51,7 @@ describe("proxy server", () => {
       cost: { model: "deepseek-v4-flash", currency: "CNY", costCny: 0.000001, costUsd: 0 }
     });
     proxy = createProxyServer({
-      deepseekBaseUrl: "http://127.0.0.1:65535",
+      providers: [{ name: "deepseek", baseUrl: "http://127.0.0.1:65535", apiKey: "", modelPrefixes: ["deepseek-"] }],
       store,
       pricing: createDefaultPricing(),
       language: "zh-CN"
@@ -97,7 +97,7 @@ describe("proxy server", () => {
     const upstreamPort = await listen(upstream);
     const store = new InMemoryUsageStore();
     proxy = createProxyServer({
-      deepseekBaseUrl: `http://127.0.0.1:${upstreamPort}`,
+      providers: [{ name: "deepseek", baseUrl: `http://127.0.0.1:${upstreamPort}`, apiKey: "", modelPrefixes: ["deepseek-"] }],
       store,
       pricing: createDefaultPricing()
     });
@@ -154,7 +154,7 @@ describe("proxy server", () => {
     const upstreamPort = await listen(upstream);
     const store = new InMemoryUsageStore();
     proxy = createProxyServer({
-      deepseekBaseUrl: `http://127.0.0.1:${upstreamPort}`,
+      providers: [{ name: "deepseek", baseUrl: `http://127.0.0.1:${upstreamPort}`, apiKey: "", modelPrefixes: ["deepseek-"] }],
       store,
       pricing: createDefaultPricing()
     });
@@ -196,7 +196,7 @@ describe("proxy server", () => {
     const upstreamPort = await listen(upstream);
     const store = new InMemoryUsageStore();
     proxy = createProxyServer({
-      deepseekBaseUrl: `http://127.0.0.1:${upstreamPort}`,
+      providers: [{ name: "deepseek", baseUrl: `http://127.0.0.1:${upstreamPort}`, apiKey: "", modelPrefixes: ["deepseek-"] }],
       store,
       pricing: createDefaultPricing()
     });

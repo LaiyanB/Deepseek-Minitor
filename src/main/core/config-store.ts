@@ -15,6 +15,14 @@ export interface AppSettings {
   monitorDarkMode: boolean;
   monitorOpacity: number;
   monitorClickThroughLocked: boolean;
+  providers: ProviderRoute[];
+}
+
+export interface ProviderRoute {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  modelPrefixes: string[];
 }
 
 export type AppLanguage = "zh-CN" | "en-US";
@@ -55,9 +63,9 @@ export class ConfigStore {
       }
 
       // Corrupted file (e.g. partial write from a crash)
-      // Use defaults in memory but DON'T overwrite the file on disk,
-      // so the user's original settings aren't silently lost.
-      logError(`Config file corrupted, using defaults: ${filePath}`, error);
+      // Overwrite with defaults so the error doesn't recur on every restart.
+      logError(`Config file corrupted, resetting to defaults: ${filePath}`, error);
+      await this.writeJson(filePath, fallback);
       return fallback;
     }
   }
@@ -68,7 +76,7 @@ export class ConfigStore {
   }
 }
 
-export function createDefaultSettings(): AppSettings {
+function createDefaultSettings(): AppSettings {
   return {
     deepseekBaseUrl: "https://api.deepseek.com",
     proxyPort: 8716,
@@ -80,7 +88,21 @@ export function createDefaultSettings(): AppSettings {
     dashboardDarkMode: false,
     monitorDarkMode: true,
     monitorOpacity: 0.93,
-    monitorClickThroughLocked: false
+    monitorClickThroughLocked: false,
+    providers: [
+      {
+        name: "deepseek",
+        baseUrl: "https://api.deepseek.com",
+        apiKey: "",
+        modelPrefixes: ["deepseek-"]
+      },
+      {
+        name: "mimo",
+        baseUrl: "https://token-plan-cn.xiaomimimo.com/v1",
+        apiKey: "",
+        modelPrefixes: ["mimo-"]
+      }
+    ]
   };
 }
 
@@ -99,7 +121,15 @@ function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     dashboardDarkMode: Boolean(settings.dashboardDarkMode),
     monitorDarkMode: settings.monitorDarkMode === undefined ? true : Boolean(settings.monitorDarkMode),
     monitorOpacity: normalizeMonitorOpacity(settings.monitorOpacity),
-    monitorClickThroughLocked: Boolean(settings.monitorClickThroughLocked)
+    monitorClickThroughLocked: Boolean(settings.monitorClickThroughLocked),
+    providers: Array.isArray(settings.providers) && settings.providers.length > 0
+      ? settings.providers.map((p) => ({
+          name: String(p?.name ?? "unknown"),
+          baseUrl: String(p?.baseUrl ?? "https://api.deepseek.com"),
+          apiKey: String(p?.apiKey ?? ""),
+          modelPrefixes: Array.isArray(p?.modelPrefixes) ? p.modelPrefixes.map(String) : []
+        }))
+      : createDefaultSettings().providers
   };
 }
 

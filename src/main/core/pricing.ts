@@ -54,11 +54,31 @@ export function createDefaultPricing(): PricingConfig {
         inputCacheHitUsdPerMillion: 0.003625,
         inputCacheMissUsdPerMillion: 0.435,
         outputUsdPerMillion: 0.87
+      },
+      "mimo-v2.5": {
+        displayName: "MiMo V2.5",
+        inputCacheHitCnyPerMillion: 0.02,
+        inputCacheMissCnyPerMillion: 1,
+        outputCnyPerMillion: 2,
+        inputCacheHitUsdPerMillion: 0.0028,
+        inputCacheMissUsdPerMillion: 0.14,
+        outputUsdPerMillion: 0.28
+      },
+      "mimo-v2.5-pro": {
+        displayName: "MiMo V2.5 Pro",
+        inputCacheHitCnyPerMillion: 0.025,
+        inputCacheMissCnyPerMillion: 3,
+        outputCnyPerMillion: 6,
+        inputCacheHitUsdPerMillion: 0.0036,
+        inputCacheMissUsdPerMillion: 0.435,
+        outputUsdPerMillion: 0.87
       }
     },
     aliases: {
       "deepseek-chat": "deepseek-v4-flash",
-      "deepseek-reasoner": "deepseek-v4-flash"
+      "deepseek-reasoner": "deepseek-v4-flash",
+      "mimo-v2-pro": "mimo-v2.5-pro",
+      "mimo-v2-omni": "mimo-v2.5"
     }
   };
 }

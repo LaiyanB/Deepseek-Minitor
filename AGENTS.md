@@ -9,7 +9,7 @@ npm run build      # tsc then copy-renderer.cjs (both steps required)
 npm test           # vitest run (single pass)
 npm run test:watch # vitest watch mode
 npm run smoke      # build + electron --smoke-test (headless CI, exits cleanly)
-npm run start      # build + electron . (launches app)
+npm run start / dev # build + electron . (launches app; dev is an alias)
 ```
 
 No lint, typecheck, or formatter commands exist — `tsc` is the only static check.
@@ -34,16 +34,16 @@ CommonJS (`"type": "commonjs"` in package.json). No ESM imports in source. `root
 ## Architecture
 
 - `src/main/main.ts` — Electron entrypoint (`dist/src/main/main.js` after build)
-- `src/main/core/` — config store, usage store, pricing, monitor stats, startup, window lock
+- `src/main/core/` — config store, usage store, pricing, monitor stats, startup, window lock, error logging (`log.ts`)
+- `tests/` — `*.test.ts` files, one per module, run via vitest
 - `src/main/proxy/proxy-server.ts` — HTTP proxy that intercepts DeepSeek API calls
 - `src/main/preload.ts` — context bridge exposing IPC to renderer
 - `src/renderer/` — plain HTML/JS/CSS (index.html + monitor.html + their scripts/styles)
-- `tests/` — one test file per module
 
 ## Smoke test mode
 
 `process.argv.includes("--smoke-test")` guards startup. In smoke mode: proxy port set to 0, notifications disabled, auto-start proxy enabled, then app exits after proxy cycle. Use `npm run smoke` for headless verification.
 
-## No external runtime dependencies
+## Windows-first
 
-Only devDependencies: `electron`, `typescript`, `vitest`, `@types/node`.
+App targets Windows 10/11 — README documents `.lnk` shortcuts and tray behavior. The proxy server, config paths, and startup logic may assume Windows conventions; contributions for other platforms welcome.
