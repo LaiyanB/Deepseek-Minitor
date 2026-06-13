@@ -44,6 +44,7 @@ if (!hasSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    app.setAppUserModelId("com.deepseek.usage-monitor");
     const userData = app.getPath("userData");
     initLogger(process.cwd());
     configStore = new ConfigStore({
@@ -96,6 +97,7 @@ function createWindow(): void {
     minWidth: 920,
     minHeight: 620,
     title: "DeepSeek Usage Monitor",
+    icon: join(__dirname, "..", "..", "..", "assets", "deepseek-usage-monitor.ico"),
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
