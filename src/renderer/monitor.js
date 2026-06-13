@@ -97,14 +97,17 @@ window.deepseekMonitor.onSnapshotUpdated((nextSnapshot) => {
 });
 
 monitorEl.close.addEventListener("click", () => {
+  if (isMonitorClickThroughLocked()) return;
   void window.deepseekMonitor.hideMonitor();
 });
 
 monitorEl.themeToggle.addEventListener("click", () => {
+  if (isMonitorClickThroughLocked()) return;
   void toggleMonitorTheme();
 });
 
 monitorEl.currencyToggle.addEventListener("click", () => {
+  if (isMonitorClickThroughLocked()) return;
   void toggleCurrency();
 });
 
@@ -113,10 +116,12 @@ monitorEl.lockToggle.addEventListener("click", () => {
 });
 
 monitorEl.opacityControl.addEventListener("input", () => {
+  if (isMonitorClickThroughLocked()) return;
   renderOpacity(readOpacityControl());
 });
 
 monitorEl.opacityControl.addEventListener("change", () => {
+  if (isMonitorClickThroughLocked()) return;
   void saveMonitorOpacity();
 });
 

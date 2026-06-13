@@ -122,7 +122,11 @@ const el = {
   notificationsEnabled: document.querySelector("#notifications-enabled"),
   autoStart: document.querySelector("#auto-start"),
   settingsSave: document.querySelector("#settings-save"),
-  clearHistory: document.querySelector("#clear-history")
+  clearHistory: document.querySelector("#clear-history"),
+  diagnosticsButton: document.querySelector("#diagnostics-button"),
+  diagnosticsPanel: document.querySelector("#diagnostics-panel"),
+  diagnosticsSteps: document.querySelector("#diagnostics-steps"),
+  diagnosticsSummary: document.querySelector("#diagnostics-summary")
 };
 
 window.deepseekMonitor.onSnapshotUpdated((nextSnapshot) => {
@@ -150,6 +154,43 @@ el.monitorToggle.addEventListener("click", async () => {
     render();
   } catch (error) {
     console.error("Failed to toggle monitor mode", error);
+  }
+});
+
+el.diagnosticsButton.addEventListener("click", async () => {
+  el.diagnosticsButton.disabled = true;
+  el.diagnosticsButton.textContent = "诊断中…";
+  el.diagnosticsPanel.hidden = false;
+  el.diagnosticsSteps.innerHTML = "";
+  el.diagnosticsSummary.textContent = "运行中";
+  el.diagnosticsSummary.className = "";
+
+  // Listen for streaming steps
+  let hasWarn = false;
+  const unsubStep = window.deepseekMonitor.onDiagnosticsStep((step) => {
+    if (step.status === "warn") hasWarn = true;
+    appendDiagnosticsStep(step);
+  });
+  const unsubComplete = window.deepseekMonitor.onDiagnosticsComplete((result) => {
+    unsubStep();
+    unsubComplete();
+    el.diagnosticsButton.disabled = false;
+    el.diagnosticsButton.textContent = "诊断";
+    const status = result.summary === "ok" ? (hasWarn ? "⚠️ 有异常" : "✅ 一切正常") : "❌ 存在问题";
+    el.diagnosticsSummary.textContent = result.totalDurationMs != null ? `${status}  ${result.totalDurationMs}ms` : status;
+    el.diagnosticsSummary.className = result.summary === "ok" ? "diagnostics-summary-ok" : "diagnostics-summary-fail";
+  });
+
+  try {
+    await window.deepseekMonitor.runDiagnostics();
+  } catch (error) {
+    unsubStep();
+    unsubComplete();
+    el.diagnosticsSteps.innerHTML = `<div class="diag-step"><span class="step-icon">❌</span><span class="step-label">诊断失败</span><span class="step-detail">${error?.message ?? "未知错误"}</span></div>`;
+    el.diagnosticsSummary.textContent = "诊断出错";
+    el.diagnosticsSummary.className = "diagnostics-summary-fail";
+    el.diagnosticsButton.disabled = false;
+    el.diagnosticsButton.textContent = "诊断";
   }
 });
 
@@ -365,6 +406,16 @@ function renderExpensiveRequests() {
         )
         .join("")
     : `<li class="empty-state">${t("noPriced")}</li>`;
+}
+
+function appendDiagnosticsStep(step) {
+  const iconMap = { ok: "✅", fail: "❌", skip: "⏭️", warn: "⚠️" };
+  const div = document.createElement("div");
+  div.className = "diag-step";
+  const msHtml = step.durationMs != null ? ` <span class="step-ms">${step.durationMs}ms</span>` : "";
+  const statusClass = step.status === "fail" ? "fail" : step.status === "warn" ? "warn" : step.status === "ok" ? "ok" : "";
+  div.innerHTML = `<span class="step-icon">${iconMap[step.status] || "❓"}</span><span class="step-label">${escapeHtml(step.label)}</span><span class="step-detail ${statusClass}">${escapeHtml(step.detail)}${msHtml}</span>`;
+  el.diagnosticsSteps.appendChild(div);
 }
 
 function renderSettings() {

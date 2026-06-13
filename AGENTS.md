@@ -34,7 +34,7 @@ CommonJS (`"type": "commonjs"` in package.json). No ESM imports in source. `root
 ## Architecture
 
 - `src/main/main.ts` — Electron entrypoint (`dist/src/main/main.js` after build)
-- `src/main/core/` — config store, usage store, pricing, monitor stats, startup, window lock, error logging (`log.ts`)
+- `src/main/core/` — config store, usage store, pricing, monitor stats, startup, window lock, error logging (`log.ts`), automatic port selection (`port-picker.ts`), connectivity diagnostics (`diagnostics.ts`)
 - `tests/` — `*.test.ts` files, one per module, run via vitest
 - `src/main/proxy/proxy-server.ts` — HTTP proxy that intercepts DeepSeek API calls
 - `src/main/preload.ts` — context bridge exposing IPC to renderer
@@ -47,3 +47,11 @@ CommonJS (`"type": "commonjs"` in package.json). No ESM imports in source. `root
 ## Windows-first
 
 App targets Windows 10/11 — README documents `.lnk` shortcuts and tray behavior. The proxy server, config paths, and startup logic may assume Windows conventions; contributions for other platforms welcome.
+
+## Port auto-fix
+
+When the configured proxy port is busy, `tryPickPort()` in `src/main/core/port-picker.ts` probes the next 10 ports, then falls back to an OS-assigned port. The actual port is saved back to settings and a human-readable message is shown via `proxyError`. All start paths (auto-start, tray menu, IPC, settings-save restart) share this same logic.
+
+## Diagnostics
+
+`src/main/core/diagnostics.ts` provides `runDiagnostics(baseUrl, apiKey)` that runs 6 sequential checks: URL format, DNS resolution, TCP connection, TLS certificate, HTTP response, and API Key validity. Results show which step failed and why, surfaced in the dashboard via a "诊断" button. The function stops at the first failure so the user sees the root cause.
