@@ -4,14 +4,34 @@ import { request as httpsRequest } from "node:https";
 import { URL } from "node:url";
 import { calculateUsageCost, type PricingConfig, type UsageSnapshot } from "../core/pricing";
 import type { AppLanguage } from "../core/config-store";
+import type { ProviderRoute } from "../core/config-store";
 import type { UsageStoreLike } from "../core/usage-store";
 import { logError } from "../core/log";
 
 export interface ProxyServerOptions {
-  deepseekBaseUrl: string;
+  providers: ProviderRoute[];
   store: UsageStoreLike;
   pricing: PricingConfig;
   language?: AppLanguage;
+}
+
+interface ResolvedProvider {
+  baseUrl: string;
+  apiKey: string;
+  name: string;
+}
+
+function resolveProvider(model: string, providers: ProviderRoute[]): ResolvedProvider | null {
+  for (const provider of providers) {
+    for (const prefix of provider.modelPrefixes) {
+      if (model.startsWith(prefix) || model === prefix.replace(/-$/, "")) {
+        return { baseUrl: provider.baseUrl, apiKey: provider.apiKey, name: provider.name };
+      }
+    }
+  }
+  // Fallback: use first provider
+  const first = providers[0];
+  return first ? { baseUrl: first.baseUrl, apiKey: first.apiKey, name: first.name } : null;
 }
 
 interface RequestMetadata {
@@ -25,6 +45,7 @@ interface UpstreamUsage {
   total_tokens?: number;
   prompt_cache_hit_tokens?: number;
   prompt_cache_miss_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
 }
 
 export function createProxyServer(options: ProxyServerOptions): Server {
@@ -42,11 +63,6 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         clientResponse.writeHead(200);
         clientResponse.end();
         return;
-      }
-
-      // Auto-prepend /v1 if client sends paths without it (e.g. base_url = "http://127.0.0.1:8716/v1")
-      if (clientRequest.url && !clientRequest.url.startsWith("/v1")) {
-        clientRequest.url = "/v1" + (clientRequest.url.startsWith("/") ? "" : "/") + clientRequest.url;
       }
 
       const startedAt = Date.now();
@@ -159,7 +175,13 @@ async function forwardRequest(
   metadata: RequestMetadata,
   startedAt: number
 ): Promise<void> {
-  const baseUrl = new URL(options.deepseekBaseUrl);
+  const resolved = resolveProvider(metadata.model, options.providers);
+  if (!resolved) {
+    clientResponse.writeHead(502, { "content-type": "application/json" });
+    clientResponse.end(JSON.stringify({ error: "No provider configured for this model." }));
+    return;
+  }
+  const baseUrl = new URL(resolved.baseUrl);
   let basePath = baseUrl.pathname.replace(/\/+$/, "");
   let incomingPath = clientRequest.url ?? "/";
   // If base has a path (e.g. /zen/go/v1), strip any leading segment
@@ -180,8 +202,11 @@ async function forwardRequest(
   delete headers["keep-alive"];
   delete headers["proxy-connection"];
   headers["content-length"] = Buffer.byteLength(requestBody).toString();
-  // Anthropic-compatible endpoints use x-api-key; ensure it's set from Authorization
-  if (!headers["x-api-key"] && headers.authorization) {
+  // Use provider-specific API key if configured, otherwise forward client's
+  if (resolved.apiKey) {
+    headers["authorization"] = `Bearer ${resolved.apiKey}`;
+    headers["x-api-key"] = resolved.apiKey;
+  } else if (!headers["x-api-key"] && headers.authorization) {
     const token = String(headers.authorization).replace(/^Bearer\s+/i, "").trim();
     if (token) {
       headers["x-api-key"] = token;
@@ -349,7 +374,8 @@ function normalizeUsage(usage: UpstreamUsage | null | undefined): UsageSnapshot 
   const promptTokens = numberOrZero(usage.prompt_tokens);
   const completionTokens = numberOrZero(usage.completion_tokens);
   const totalTokens = numberOrZero(usage.total_tokens) || promptTokens + completionTokens;
-  const promptCacheHitTokens = numberOrZero(usage.prompt_cache_hit_tokens);
+  const promptCacheHitTokens = numberOrZero(usage.prompt_cache_hit_tokens)
+    || numberOrZero(usage.prompt_tokens_details?.cached_tokens);
   const promptCacheMissTokens =
     numberOrZero(usage.prompt_cache_miss_tokens) || Math.max(promptTokens - promptCacheHitTokens, 0);
 

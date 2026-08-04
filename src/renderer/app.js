@@ -122,7 +122,15 @@ const el = {
   notificationsEnabled: document.querySelector("#notifications-enabled"),
   autoStart: document.querySelector("#auto-start"),
   settingsSave: document.querySelector("#settings-save"),
-  clearHistory: document.querySelector("#clear-history")
+  clearHistory: document.querySelector("#clear-history"),
+  diagnosticsButton: document.querySelector("#diagnostics-button"),
+  diagnosticsPanel: document.querySelector("#diagnostics-panel"),
+  diagnosticsSteps: document.querySelector("#diagnostics-steps"),
+  diagnosticsSummary: document.querySelector("#diagnostics-summary"),
+  collectRun: document.querySelector("#collect-run"),
+  collectorReasonix: document.querySelector("#collector-reasonix"),
+  collectorOpenCode: document.querySelector("#collector-opencode"),
+  collectorHermes: document.querySelector("#collector-hermes")
 };
 
 window.deepseekMonitor.onSnapshotUpdated((nextSnapshot) => {
@@ -153,6 +161,43 @@ el.monitorToggle.addEventListener("click", async () => {
   }
 });
 
+el.diagnosticsButton.addEventListener("click", async () => {
+  el.diagnosticsButton.disabled = true;
+  el.diagnosticsButton.textContent = "诊断中…";
+  el.diagnosticsPanel.hidden = false;
+  el.diagnosticsSteps.innerHTML = "";
+  el.diagnosticsSummary.textContent = "运行中";
+  el.diagnosticsSummary.className = "";
+
+  // Listen for streaming steps
+  let hasWarn = false;
+  const unsubStep = window.deepseekMonitor.onDiagnosticsStep((step) => {
+    if (step.status === "warn") hasWarn = true;
+    appendDiagnosticsStep(step);
+  });
+  const unsubComplete = window.deepseekMonitor.onDiagnosticsComplete((result) => {
+    unsubStep();
+    unsubComplete();
+    el.diagnosticsButton.disabled = false;
+    el.diagnosticsButton.textContent = "诊断";
+    const status = result.summary === "ok" ? (hasWarn ? "⚠️ 有异常" : "✅ 一切正常") : "❌ 存在问题";
+    el.diagnosticsSummary.textContent = result.totalDurationMs != null ? `${status}  ${result.totalDurationMs}ms` : status;
+    el.diagnosticsSummary.className = result.summary === "ok" ? "diagnostics-summary-ok" : "diagnostics-summary-fail";
+  });
+
+  try {
+    await window.deepseekMonitor.runDiagnostics();
+  } catch (error) {
+    unsubStep();
+    unsubComplete();
+    el.diagnosticsSteps.innerHTML = `<div class="diag-step"><span class="step-icon">❌</span><span class="step-label">诊断失败</span><span class="step-detail">${error?.message ?? "未知错误"}</span></div>`;
+    el.diagnosticsSummary.textContent = "诊断出错";
+    el.diagnosticsSummary.className = "diagnostics-summary-fail";
+    el.diagnosticsButton.disabled = false;
+    el.diagnosticsButton.textContent = "诊断";
+  }
+});
+
 el.dashboardThemeToggle.addEventListener("click", () => {
   void toggleDashboardTheme();
 });
@@ -169,6 +214,29 @@ el.baseUrlProvider.addEventListener("change", () => {
   const showCustom = el.baseUrlProvider.value === "__custom__";
   el.baseUrlCustom.style.display = showCustom ? "block" : "none";
   if (showCustom) el.baseUrlCustom.focus();
+});
+
+el.collectRun.addEventListener("click", async () => {
+  el.collectRun.disabled = true;
+  el.collectRun.textContent = "导入中…";
+  try {
+    const result = await window.deepseekMonitor.runCollectors();
+    // result can be { status, snapshot } (new) or status (old format fallback)
+    if (result.snapshot) {
+      snapshot = result.snapshot;
+      render();
+      renderCollectorStatus(result.status);
+    } else {
+      // old format: result is status, fetch snapshot separately
+      renderCollectorStatus(result);
+      snapshot = await window.deepseekMonitor.getSnapshot();
+      render();
+    }
+  } catch (error) {
+    console.error("Collect run failed:", error);
+  }
+  el.collectRun.disabled = false;
+  el.collectRun.textContent = "导入";
 });
 
 el.settingsSave.addEventListener("click", async () => {
@@ -237,6 +305,16 @@ function render() {
   renderExpensiveRequests();
   renderSettings();
 }
+
+// Load collector status on boot
+void (async function loadCollectorStatus() {
+  try {
+    const status = await window.deepseekMonitor.getCollectorStatus();
+    renderCollectorStatus(status);
+  } catch {
+    // collector status not critical
+  }
+})();
 
 function renderTheme() {
   document.documentElement.dataset.theme = isDashboardDark() ? "dark" : "light";
@@ -317,33 +395,41 @@ function renderEvents() {
 
 function renderModelBars() {
   const cur = snapshot.settings.currency ?? "CNY";
-  const totals = new Map();
-  for (const event of snapshot.events) {
-    const key = event.model;
-    const prev = totals.get(key) ?? { cny: 0, usd: 0 };
-    totals.set(key, { cny: prev.cny + (event.cost?.costCny ?? 0), usd: prev.usd + (event.cost?.costUsd ?? 0) });
+  const breakdown = snapshot.monitor?.modelBreakdown ?? [];
+
+  if (!breakdown.length) {
+    el.modelBars.innerHTML = `<div class="empty-state">${t("noSpend")}</div>`;
+    return;
   }
 
-  const rows = [...totals.entries()]
-    .sort((a, b) => b[1].cny - a[1].cny)
-    .slice(0, 5);
-  const maxVal = Math.max(...rows.map(([, v]) => v.cny / CNY_USD_RATE), 0.000001);
+  const maxCost = Math.max(...breakdown.map((m) => m.costCny), 0.000001);
 
-  el.modelBars.innerHTML = rows.length
-    ? rows
-        .map(([model, v]) => {
-          const displayVal = v.cny / CNY_USD_RATE;
-          const width = Math.max((displayVal / maxVal) * 100, 2);
-          return `
-            <div class="bar-row">
-              <span>${escapeHtml(model)}</span>
-              <div class="bar-track"><div class="bar-fill" style="width: ${width}%"></div></div>
-              <strong>${formatCost(v.cny, v.usd, cur)}</strong>
-            </div>
-          `;
-        })
-        .join("")
-    : `<div class="empty-state">${t("noSpend")}</div>`;
+  el.modelBars.innerHTML = breakdown
+    .map((m) => {
+      const width = Math.max((m.costCny / maxCost) * 100, 2);
+      const hitPct = (m.cacheHitRate * 100).toFixed(1);
+      const cacheInfo = m.cacheHitTokens + m.cacheMissTokens > 0
+        ? `${integer(m.cacheHitTokens)} 命中 / ${integer(m.cacheMissTokens)} 未中`
+        : "无缓存数据";
+      const tooltip = [
+        `📊 ${m.model}`,
+        `请求: ${integer(m.requests)} 次`,
+        `总 Tokens: ${integer(m.totalTokens)}`,
+        `缓存命中率: ${hitPct}%`,
+        cacheInfo,
+        `输出: ${integer(m.outputTokens)} tokens`,
+        `费用: ${formatCost(m.costCny, m.costUsd, cur)}`
+      ].join("\\n");
+
+      return `
+        <div class="bar-row" title="${escapeHtml(tooltip)}">
+          <span>${escapeHtml(m.model)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width: ${width}%"></div></div>
+          <strong>${formatCost(m.costCny, m.costUsd, cur)}</strong>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function renderExpensiveRequests() {
@@ -365,6 +451,31 @@ function renderExpensiveRequests() {
         )
         .join("")
     : `<li class="empty-state">${t("noPriced")}</li>`;
+}
+
+function appendDiagnosticsStep(step) {
+  const iconMap = { ok: "✅", fail: "❌", skip: "⏭️", warn: "⚠️" };
+  const div = document.createElement("div");
+  div.className = "diag-step";
+  const msHtml = step.durationMs != null ? ` <span class="step-ms">${step.durationMs}ms</span>` : "";
+  const statusClass = step.status === "fail" ? "fail" : step.status === "warn" ? "warn" : step.status === "ok" ? "ok" : "";
+  div.innerHTML = `<span class="step-icon">${iconMap[step.status] || "❓"}</span><span class="step-label">${escapeHtml(step.label)}</span><span class="step-detail ${statusClass}">${escapeHtml(step.detail)}${msHtml}</span>`;
+  el.diagnosticsSteps.appendChild(div);
+}
+
+function renderCollectorStatus(status) {
+  const set = (el, info) => {
+    if (info.available) {
+      el.textContent = `${info.count} 条记录`;
+      el.className = "collector-state available";
+    } else {
+      el.textContent = "未找到";
+      el.className = "collector-state missing";
+    }
+  };
+  set(el.collectorReasonix, status.reasonix);
+  set(el.collectorOpenCode, status.opencode);
+  set(el.collectorHermes, status.hermes);
 }
 
 function renderSettings() {
@@ -450,7 +561,10 @@ function integer(value) {
 }
 
 function time(timestamp) {
-  return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const d = new Date(timestamp);
+  const date = d.toLocaleDateString([], { month: "2-digit", day: "2-digit" });
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return `${date} ${t}`;
 }
 
 function showToast(message, isError = false) {

@@ -41,13 +41,62 @@ export class UsageStore implements UsageStoreLike {
 
   async record(event: UsageEvent): Promise<void> {
     const file = await this.readFile();
-    file.events.push(sanitizeUsageEvent(event));
+    const sanitized = sanitizeUsageEvent(event);
+    if (file.events.some((e) => e.id === sanitized.id)) {
+      return;
+    }
+    file.events.push(sanitized);
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(this.filePath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
   }
 
   async list(): Promise<UsageEvent[]> {
-    return (await this.readFile()).events;
+    const file = await this.readFile();
+    const events = file.events;
+    // One-time migration: fix integer timestamps on disk
+    let fixed = false;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (typeof e.timestamp !== "string" || !e.timestamp) {
+        events[i] = { ...e, timestamp: new Date(typeof e.timestamp === "number" ? e.timestamp : Date.now()).toISOString() };
+        fixed = true;
+      }
+    }
+    if (fixed) {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await writeFile(this.filePath, `${JSON.stringify({ events }, null, 2)}\n`, "utf8");
+    }
+    // One-time migration: drop duplicate ids left by pre-dedup collector imports
+    let deduped = false;
+    const seenIds = new Set<string>();
+    for (let i = 0; i < events.length; i++) {
+      const id = events[i].id;
+      if (seenIds.has(id)) {
+        events.splice(i, 1);
+        i--;
+        deduped = true;
+      } else {
+        seenIds.add(id);
+      }
+    }
+    if (deduped) {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await writeFile(this.filePath, `${JSON.stringify({ events }, null, 2)}\n`, "utf8");
+    }
+    // Fix any negative costs from old collector data
+    let costFixed = false;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e.cost && (e.cost.costCny < 0 || e.cost.costUsd < 0)) {
+        events[i] = { ...e, cost: { ...e.cost, costCny: Math.max(e.cost.costCny, 0), costUsd: Math.max(e.cost.costUsd, 0) } };
+        costFixed = true;
+      }
+    }
+    if (costFixed) {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await writeFile(this.filePath, `${JSON.stringify({ events }, null, 2)}\n`, "utf8");
+    }
+    return events;
   }
 
   async clear(): Promise<void> {
@@ -73,7 +122,10 @@ export class InMemoryUsageStore implements UsageStoreLike {
   private readonly events: UsageEvent[] = [];
 
   async record(event: UsageEvent): Promise<void> {
-    this.events.push(sanitizeUsageEvent(event));
+    const sanitized = sanitizeUsageEvent(event);
+    if (!this.events.some((e) => e.id === sanitized.id)) {
+      this.events.push(sanitized);
+    }
   }
 
   async list(): Promise<UsageEvent[]> {
@@ -89,8 +141,12 @@ export function summarizeUsage(events: UsageEvent[], now = new Date()): UsageSum
   const dayPrefix = now.toISOString().slice(0, 10);
   const monthPrefix = now.toISOString().slice(0, 7);
   const trackedEvents = events.filter(isTrackedUsageEvent);
-  const today = trackedEvents.filter((event) => event.timestamp.startsWith(dayPrefix));
-  const month = trackedEvents.filter((event) => event.timestamp.startsWith(monthPrefix));
+  const today = trackedEvents.filter(
+    (event) => typeof event.timestamp === "string" && event.timestamp.startsWith(dayPrefix)
+  );
+  const month = trackedEvents.filter(
+    (event) => typeof event.timestamp === "string" && event.timestamp.startsWith(monthPrefix)
+  );
 
   return {
     todayCostCny: sumCost(today, "costCny"),
@@ -112,7 +168,9 @@ export function isTrackedUsageEvent(event: UsageEvent): boolean {
 function sanitizeUsageEvent(event: UsageEvent): UsageEvent {
   return {
     id: event.id,
-    timestamp: event.timestamp,
+    timestamp: typeof event.timestamp === "string" && event.timestamp
+      ? event.timestamp
+      : new Date(typeof event.timestamp === "number" ? event.timestamp : Date.now()).toISOString(),
     model: event.model,
     apiKeyFingerprint: event.apiKeyFingerprint,
     statusCode: event.statusCode,

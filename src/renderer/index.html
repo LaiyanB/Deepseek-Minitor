@@ -9,21 +9,46 @@
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <div>
+        <div class="topbar-left">
           <h1 data-i18n="appTitle">DeepSeek 用量监视器</h1>
           <div class="proxy-url-row">
             <p id="proxy-url">http://127.0.0.1:8716</p>
             <button id="proxy-copy" class="copy-button" type="button">复制 URL</button>
-          </div>
-          <div id="proxy-error" class="proxy-error" hidden></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         </div>
         <div class="topbar-actions">
           <span id="proxy-pill" class="status-pill">已停止</span>
           <button id="dashboard-theme-toggle" class="theme-switch" type="button" role="switch" aria-checked="false">午间模式</button>
           <button id="monitor-toggle" type="button">监视模式</button>
           <button id="proxy-toggle" type="button">启动代理</button>
+          <button id="diagnostics-button" type="button" class="diagnostics-button">诊断</button>
         </div>
       </header>
+
+      <div id="proxy-error" class="proxy-error" hidden></div>
+      <div id="diagnostics-panel" class="diagnostics-panel" hidden>
+        <div class="diagnostics-header">
+          <span>连接诊断</span>
+          <span id="diagnostics-summary"></span>
+        </div>
+        <div id="diagnostics-steps" class="diagnostics-steps"></div>
+      </div>
 
       <section class="metrics-grid" aria-label="用量概览">
         <article class="metric">
@@ -161,7 +186,17 @@
             </label>
           </div>
         </article>
+      </section>
 
+      <section class="settings-grid" style="margin-top:0">
+        <article class="panel">
+          <div class="panel-heading"><h2>数据源</h2><div class="panel-heading-actions"><button id="collect-run" type="button">导入</button></div></div>
+          <div id="collector-status">
+            <div class="collector-row"><span class="collector-name">Reasonix</span><span id="collector-reasonix" class="collector-state">-</span></div>
+            <div class="collector-row"><span class="collector-name">OpenCode</span><span id="collector-opencode" class="collector-state">-</span></div>
+            <div class="collector-row"><span class="collector-name">Hermes</span><span id="collector-hermes" class="collector-state">-</span></div>
+          </div>
+        </article>
       </section>
     </main>
 

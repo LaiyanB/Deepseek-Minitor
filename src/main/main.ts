@@ -7,9 +7,12 @@ import { createMonitorStats } from "./core/monitor-stats";
 import { applyMonitorClickThroughLock } from "./core/monitor-window-lock";
 import { createDefaultPricing, type PricingConfig } from "./core/pricing";
 import { tryAutoStartProxy } from "./core/startup";
+import { tryPickPort } from "./core/port-picker";
 import { isTrackedUsageEvent, summarizeUsage, UsageStore, type UsageEvent, type UsageStoreLike } from "./core/usage-store";
 import { createProxyServer } from "./proxy/proxy-server";
 import { initLogger, logError } from "./core/log";
+import { runDiagnostics, runDiagnosticsStream } from "./core/diagnostics";
+import { runCollectors, getCollectorStatus } from "./collectors/index";
 
 interface ProxyState {
   running: boolean;
@@ -41,6 +44,7 @@ if (!hasSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    app.setAppUserModelId("com.deepseek.usage-monitor");
     const userData = app.getPath("userData");
     initLogger(process.cwd());
     configStore = new ConfigStore({
@@ -60,6 +64,9 @@ if (!hasSingleInstanceLock) {
 
     await tryAutoStartProxy(settings.autoStartProxy, () => startProxy(), (error) => {
       logError("Auto-start proxy failed", error);
+      proxyError = `代理启动失败：端口 ${settings.proxyPort} 不可用`;
+      createSnapshot();
+      updateTrayMenu();
     });
 
     if (isSmokeTest) {
@@ -90,6 +97,7 @@ function createWindow(): void {
     minWidth: 920,
     minHeight: 620,
     title: "DeepSeek Usage Monitor",
+    icon: join(__dirname, "..", "..", "..", "assets", "deepseek-usage-monitor.ico"),
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -98,10 +106,10 @@ function createWindow(): void {
   });
 
   void mainWindow.loadFile(join(__dirname, "..", "renderer", "index.html"));
-  mainWindow.on("close", (event) => {
+  mainWindow.on("close", () => {
     if (!isQuitting) {
-      event.preventDefault();
-      mainWindow?.hide();
+      isQuitting = true;
+      app.quit();
     }
   });
 }
@@ -112,8 +120,6 @@ function createMonitorWindow(): void {
     height: 620,
     minWidth: 430,
     minHeight: 420,
-    maxWidth: 760,
-    maxHeight: 820,
     title: "DeepSeek Monitor",
     frame: false,
     transparent: true,
@@ -193,7 +199,7 @@ function updateTrayMenu(): void {
           void stopProxy();
         } else {
           startProxy().catch((error) => {
-            proxyError = `代理启动失败：端口 ${settings.proxyPort} 不可用`;
+            proxyError = proxyError ?? `代理启动失败：端口 ${settings.proxyPort} 不可用`;
             if (Notification.isSupported()) {
               new Notification({
                 title: "DeepSeek Usage Monitor",
@@ -253,7 +259,44 @@ function toggleMonitorWindow(): void {
 
 function registerIpc(): void {
   ipcMain.handle("snapshot:get", async () => createSnapshot());
-  ipcMain.handle("proxy:start", async () => startProxy());
+  ipcMain.handle("diagnostics:run", async (event) => {
+    const provider = settings.providers[0];
+    const baseUrl = provider?.baseUrl ?? "https://api.deepseek.com";
+    const apiKey = provider?.apiKey ?? "";
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const result = await runDiagnosticsStream(baseUrl, apiKey, (step) => {
+      win?.webContents.send("diagnostics:step", step);
+    });
+    win?.webContents.send("diagnostics:complete", result);
+    return result;
+  });
+  ipcMain.handle("collect:run", async () => {
+    try {
+      const status = await runCollectors(usageStore);
+      broadcastSnapshot();
+      updateTrayMenu();
+      return { status, snapshot: await createSnapshot() };
+    } catch (error) {
+      logError("Collect run failed", error);
+      throw error;
+    }
+  });
+  ipcMain.handle("collect:status", async () => {
+    try {
+      return await getCollectorStatus();
+    } catch {
+      return { reasonix: { available: false, count: 0 }, opencode: { available: false, count: 0 }, hermes: { available: false, count: 0 } };
+    }
+  });
+  ipcMain.handle("proxy:start", async () => {
+    try {
+      return await startProxy();
+    } catch (error) {
+      proxyError = `代理启动失败：端口 ${settings.proxyPort} 不可用`;
+      logError("IPC proxy:start failed", error);
+      return createSnapshot();
+    }
+  });
   ipcMain.handle("proxy:stop", async () => stopProxy());
   ipcMain.handle("monitor:toggle", async () => {
     toggleMonitorWindow();
@@ -281,7 +324,12 @@ function registerIpc(): void {
     settings = nextSettings;
 
     if (wasRunning) {
-      await startProxy(nextSettings.proxyPort);
+      try {
+        await startProxy(nextSettings.proxyPort);
+      } catch (error) {
+        proxyError = `代理重启失败：端口 ${nextSettings.proxyPort} 不可用`;
+        logError("Settings save — proxy restart failed", error);
+      }
     }
 
     await configStore.saveSettings(settings);
@@ -323,12 +371,20 @@ async function startProxy(tryPort = settings.proxyPort): Promise<ProxyState> {
   }
 
   // Clean up any orphaned server from a previous failed listen
-  if (proxyServer) {
-    proxyServer = null;
+  proxyServer = null;
+
+  // Step 1: find an available port
+  const picked = await tryPickPort(tryPort);
+  if (picked.port === 0) {
+    proxyError = picked.message;
+    updateTrayMenu();
+    broadcastSnapshot();
+    return getProxyState();
   }
 
+  // Step 2: listen on the picked port
   proxyServer = createProxyServer({
-    deepseekBaseUrl: settings.deepseekBaseUrl,
+    providers: settings.providers,
     store: notifyingStore,
     pricing,
     language: settings.language
@@ -340,28 +396,26 @@ async function startProxy(tryPort = settings.proxyPort): Promise<ProxyState> {
         proxyServer = null;
         reject(err);
       });
-      proxyServer?.listen(tryPort, "0.0.0.0", () => resolve());
+      proxyServer?.listen(picked.port, "0.0.0.0", () => resolve());
     });
   } catch {
-    // Port conflict — fall back to OS-assigned free port
+    // Unexpected error (permissions, network stack issue, etc.)
     proxyServer = null;
+    proxyError = `无法在端口 ${picked.port} 上启动代理：端口不可用或权限不足`;
+    updateTrayMenu();
+    broadcastSnapshot();
+    return getProxyState();
+  }
 
-    proxyServer = createProxyServer({
-      deepseekBaseUrl: settings.deepseekBaseUrl,
-      store: notifyingStore,
-      pricing,
-      language: settings.language
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      proxyServer?.once("error", (err) => {
-        proxyServer = null;
-        reject(err);
-      });
-      proxyServer?.listen(0, "0.0.0.0", () => resolve());
-    });
-
-    proxyError = `端口 ${tryPort} 被占用，已自动切换到随机端口`;
+  // Step 3: sync settings if port changed, and report
+  if (picked.message) {
+    proxyError = picked.message;
+    if (picked.port !== settings.proxyPort) {
+      settings.proxyPort = picked.port;
+      void configStore.saveSettings(settings);
+    }
+  } else {
+    proxyError = null;
   }
 
   updateTrayMenu();
