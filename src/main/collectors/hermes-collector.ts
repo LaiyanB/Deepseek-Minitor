@@ -81,7 +81,7 @@ function normalizeRow(row: Row): UsageEvent {
   const costUsd = calcCost(row.model, prompt, completion, cache);
 
   return {
-    id: `hermes-${row.model}-${Math.random().toString(36).slice(2, 10)}`,
+    id: `hermes-${row.model}-${row.started_at}`,
     timestamp: row.started_at ? new Date(row.started_at * 1000).toISOString() : new Date().toISOString(),
     model: row.model,
     apiKeyFingerprint: "hermes",

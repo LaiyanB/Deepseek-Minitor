@@ -41,7 +41,11 @@ export class UsageStore implements UsageStoreLike {
 
   async record(event: UsageEvent): Promise<void> {
     const file = await this.readFile();
-    file.events.push(sanitizeUsageEvent(event));
+    const sanitized = sanitizeUsageEvent(event);
+    if (file.events.some((e) => e.id === sanitized.id)) {
+      return;
+    }
+    file.events.push(sanitized);
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(this.filePath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
   }
@@ -59,6 +63,23 @@ export class UsageStore implements UsageStoreLike {
       }
     }
     if (fixed) {
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await writeFile(this.filePath, `${JSON.stringify({ events }, null, 2)}\n`, "utf8");
+    }
+    // One-time migration: drop duplicate ids left by pre-dedup collector imports
+    let deduped = false;
+    const seenIds = new Set<string>();
+    for (let i = 0; i < events.length; i++) {
+      const id = events[i].id;
+      if (seenIds.has(id)) {
+        events.splice(i, 1);
+        i--;
+        deduped = true;
+      } else {
+        seenIds.add(id);
+      }
+    }
+    if (deduped) {
       await mkdir(dirname(this.filePath), { recursive: true });
       await writeFile(this.filePath, `${JSON.stringify({ events }, null, 2)}\n`, "utf8");
     }
@@ -101,7 +122,10 @@ export class InMemoryUsageStore implements UsageStoreLike {
   private readonly events: UsageEvent[] = [];
 
   async record(event: UsageEvent): Promise<void> {
-    this.events.push(sanitizeUsageEvent(event));
+    const sanitized = sanitizeUsageEvent(event);
+    if (!this.events.some((e) => e.id === sanitized.id)) {
+      this.events.push(sanitized);
+    }
   }
 
   async list(): Promise<UsageEvent[]> {
